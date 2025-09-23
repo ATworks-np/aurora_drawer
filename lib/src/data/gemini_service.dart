@@ -1,69 +1,58 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_dotenv/flutter_dotenv.dart';
-import 'package:google_generative_ai/google_generative_ai.dart';
+import 'package:http/http.dart' as http;
 
-/// Gemini requests implemented via google_generative_ai SDK (API key).
-/// If GEMINI_API_KEY is not set, this service returns the input image bytes
-/// so the UI can continue to function without errors.
+/// Service that calls the deployed Cloud Function to convert an image to line-art.
+/// If the call fails for any reason, returns the original [imageBytes] so the UI stays responsive.
 class GeminiService {
-  static String get _apiKey => dotenv.env['GEMINI_API_KEY']?.trim() ?? '';
+  // Cloud Function endpoint can be overridden via .env
+  static String get _endpoint =>
+      (dotenv.env['CREATE_ROUGH_URL']?.trim().isNotEmpty == true)
+          ? dotenv.env['CREATE_ROUGH_URL']!.trim()
+          : (dotenv.env['IMAGE2LINEART_URL']?.trim().isNotEmpty == true)
+              ? dotenv.env['IMAGE2LINEART_URL']!.trim()
+              : 'https://us-central1-auroradrawer.cloudfunctions.net/create_rough';
 
-  static String get _modelName {
-    final gModel = dotenv.env['GEMINI_MODEL']?.trim();
-    if (gModel != null && gModel.isNotEmpty) return gModel;
-    return 'gemini-1.5-flash';
-  }
-
-  /// Sends the selected image with a textual prompt to Gemini and expects an image-like output.
-  /// On error or when not configured, returns [imageBytes].
+  /// Sends the selected image to the Cloud Function and expects a base64 image in response.
+  /// [prompt] is currently unused server-side but kept for API compatibility.
+  /// On error, returns [imageBytes].
   static Future<Uint8List> imageToLineart({
     required Uint8List imageBytes,
     required String prompt,
     String mimeType = 'image/png',
   }) async {
-    if (_apiKey.isEmpty) {
-      print('[GeminiService] GEMINI_API_KEY is not set. Returning the original image.');
-      return imageBytes;
-    }
-
     try {
-      final model = GenerativeModel(
-        model: _modelName,
-        apiKey: _apiKey,
-        generationConfig: GenerationConfig(
-          responseMimeType: 'image/png',
-        ),
+      final b64 = base64Encode(imageBytes);
+      final resp = await http.post(
+        Uri.parse(_endpoint),
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'imageBase64': b64,
+          'mimeType': mimeType,
+          // Keep prompt in case backend later uses it
+          'prompt': prompt,
+        }),
       );
-      final request = [
-        Content.multi([
-          TextPart(prompt),
-          DataPart(mimeType, imageBytes),
-        ]),
-      ];
 
-      final response = await model.generateContent(request);
-      // Try to find binary (image) data parts in candidates
-      final candidates = response.candidates;
-      if (candidates != null) {
-        for (final cand in candidates) {
-          final parts = cand.content.parts;
-          for (final part in parts) {
-            if (part is DataPart) {
-              final bytes = part.bytes; // DataPart exposes `bytes` in google_generative_ai 0.4.x
-              if (bytes.isNotEmpty) {
-                return Uint8List.fromList(bytes);
-              }
-            }
-          }
-        }
+      if (resp.statusCode != 200) {
+        print('[GeminiService] HTTP ${resp.statusCode}: ${resp.body}');
+        return imageBytes;
       }
 
-      // If no binary found, as a fallback return original image
-      print('[GeminiService] No binary output found in response; returning original image.');
-      return imageBytes;
+      final Map<String, dynamic> json = jsonDecode(resp.body) as Map<String, dynamic>;
+      final String? outB64 = json['imageBase64'] as String?;
+      if (outB64 == null || outB64.isEmpty) {
+        print('[GeminiService] No imageBase64 in response.');
+        return imageBytes;
+      }
+      final bytes = base64Decode(outB64);
+      return Uint8List.fromList(bytes);
     } catch (e) {
-      print('[GeminiService] SDK call failed: $e');
+      print('[GeminiService] Calling Cloud Function failed: $e');
       return imageBytes;
     }
   }

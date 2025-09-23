@@ -154,7 +154,9 @@ class _DrawingHomePageState extends State<DrawingHomePage> {
               ),
               IconButton(
                 tooltip: 'Delete Active Layer',
-                onPressed: _controller.deleteActiveLayer,
+                onPressed: _controller.layers.isNotEmpty && _controller.layers[_controller.activeLayerIndex].isAi
+                    ? null
+                    : _controller.deleteActiveLayer,
                 icon: const Icon(Icons.delete_outline),
               ),
             ],
@@ -224,13 +226,41 @@ class _DrawingHomePageState extends State<DrawingHomePage> {
                                       ),
                                       IconButton(
                                         tooltip: 'Delete Active Layer',
-                                        onPressed: _controller.deleteActiveLayer,
+                                        onPressed: _controller.layers.isNotEmpty && _controller.layers[_controller.activeLayerIndex].isAi
+                                            ? null
+                                            : _controller.deleteActiveLayer,
                                         icon: const Icon(Icons.delete_outline),
                                       ),
                                     ],
                                   ),
                                 ),
                                 const Divider(height: 1),
+                                // Opacity slider when active layer is AI layer
+                                if (_controller.layers.isNotEmpty && _controller.layers[_controller.activeLayerIndex].isAi)
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        const Text('透明度', style: TextStyle(fontSize: 12)),
+                                        Row(
+                                          children: [
+                                            const Icon(Icons.opacity, size: 16),
+                                            Expanded(
+                                              child: Slider(
+                                                min: 0.0,
+                                                max: 1.0,
+                                                divisions: 20,
+                                                value: _controller.layers[_controller.activeLayerIndex].opacity,
+                                                onChanged: (v) => _controller.setActiveLayerOpacity(v),
+                                              ),
+                                            ),
+                                            Text('${(_controller.layers[_controller.activeLayerIndex].opacity * 100).round()}%'),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 Expanded(
                                   child: ReorderableListView.builder(
                                     padding: const EdgeInsets.symmetric(vertical: 8),
@@ -251,18 +281,30 @@ class _DrawingHomePageState extends State<DrawingHomePage> {
                                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                                             child: Row(
                                               children: [
-                                                ReorderableDragStartListener(
-                                                  index: index,
-                                                  child: const Padding(
-                                                    padding: EdgeInsets.symmetric(horizontal: 8),
-                                                    child: Icon(Icons.drag_indicator),
+                                                if (!layer.isAi)
+                                                  ReorderableDragStartListener(
+                                                    index: index,
+                                                    child: const Padding(
+                                                      padding: EdgeInsets.symmetric(horizontal: 8),
+                                                      child: Icon(Icons.drag_indicator),
+                                                    ),
                                                   ),
-                                                ),
                                                 Expanded(
-                                                  child: Text(
-                                                    layer.name,
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
+                                                  child: Row(
+                                                    children: [
+                                                      Flexible(
+                                                        child: Text(
+                                                          layer.name,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow.ellipsis,
+                                                        ),
+                                                      ),
+                                                      if (layer.isAi)
+                                                        const Padding(
+                                                          padding: EdgeInsets.only(left: 6),
+                                                          child: Icon(Icons.auto_awesome, size: 16),
+                                                        ),
+                                                    ],
                                                   ),
                                                 ),
                                                 IconButton(
@@ -270,14 +312,15 @@ class _DrawingHomePageState extends State<DrawingHomePage> {
                                                   icon: Icon(layer.visible ? Icons.visibility : Icons.visibility_off),
                                                   onPressed: () => _controller.toggleVisibility(index),
                                                 ),
-                                                IconButton(
-                                                  tooltip: 'Delete',
-                                                  icon: const Icon(Icons.delete_outline),
-                                                  onPressed: () {
-                                                    _controller.selectLayer(index);
-                                                    _controller.deleteActiveLayer();
-                                                  },
-                                                ),
+                                                if (!layer.isAi)
+                                                  IconButton(
+                                                    tooltip: 'Delete',
+                                                    icon: const Icon(Icons.delete_outline),
+                                                    onPressed: () {
+                                                      _controller.selectLayer(index);
+                                                      _controller.deleteActiveLayer();
+                                                    },
+                                                  ),
                                               ],
                                             ),
                                           ),
@@ -422,6 +465,20 @@ class _AIAgentTab extends StatelessWidget {
                               controller.step1GeneratedImage!,
                               width: double.infinity,
                               fit: BoxFit.cover,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: ElevatedButton.icon(
+                              onPressed: () {
+                                final bytes = controller.step1GeneratedImage;
+                                if (bytes != null) {
+                                  controller.addAiLayer(bytes);
+                                }
+                              },
+                              icon: const Icon(Icons.add_photo_alternate_outlined),
+                              label: const Text('レイヤーに追加'),
                             ),
                           ),
                         ],
@@ -573,6 +630,25 @@ class LayersPainter extends CustomPainter {
     for (final layer in layers.reversed) {
       if (!layer.visible) continue;
       canvas.saveLayer(Offset.zero & size, Paint());
+
+      // Draw AI image layer if present
+      if (layer.image != null) {
+        final img = layer.image!;
+        final src = ui.Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble());
+        final dst = ui.Rect.fromLTWH(0, 0, size.width, size.height);
+        final paint = Paint();
+        // Apply opacity for AI layers (and any layer with opacity < 1)
+        final double op = (layer.opacity).clamp(0.0, 1.0);
+        if (op < 1.0) {
+          paint.colorFilter = const ColorFilter.mode(Colors.white, BlendMode.srcOver);
+          // Use modulate with white and desired alpha by saving a layer with alpha
+          // Alternatively, ColorFilter.mode with white*alpha is supported by BlendMode.modulate
+          paint.colorFilter = ColorFilter.mode(Colors.white.withOpacity(op), BlendMode.modulate);
+        }
+        canvas.drawImageRect(img, src, dst, paint);
+      }
+
+      // Draw strokes (for non-AI layers or on top of AI image if any)
       for (final stroke in layer.strokes) {
         if (stroke.points.length < 2) continue;
         final path = Path()..moveTo(stroke.points.first.dx, stroke.points.first.dy);

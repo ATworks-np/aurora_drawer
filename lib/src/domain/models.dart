@@ -23,8 +23,9 @@ class ChatMessage {
 }
 
 class Layer {
-  Layer({required this.name, bool? visible})
+  Layer({required this.name, bool? visible, this.isAi = false, this.image, double? opacity})
       : visible = visible ?? true,
+        opacity = (opacity ?? 1.0).clamp(0.0, 1.0),
         id = _nextId();
 
   final String id;
@@ -32,8 +33,21 @@ class Layer {
   final List<Stroke> strokes = [];
   final bool visible;
 
-  Layer copyWith({String? name, bool? visible}) {
-    final copy = Layer(name: name ?? this.name, visible: visible ?? this.visible);
+  // AI layer properties
+  final bool isAi; // if true, this layer is an AI image layer (non-editable, visibility only)
+  final Image? image; // decoded image to paint
+
+  // Opacity (0.0 - 1.0). Used especially for AI image layers.
+  final double opacity;
+
+  Layer copyWith({String? name, bool? visible, bool? isAi, Image? image, double? opacity}) {
+    final copy = Layer(
+      name: name ?? this.name,
+      visible: visible ?? this.visible,
+      isAi: isAi ?? this.isAi,
+      image: image ?? this.image,
+      opacity: opacity ?? this.opacity,
+    );
     copy.strokes.addAll(strokes.map((s) => s.copy()));
     return copy;
   }

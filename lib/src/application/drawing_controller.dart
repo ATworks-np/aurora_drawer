@@ -86,6 +86,17 @@ class DrawingController extends ChangeNotifier {
     notifyListeners();
   }
 
+  // Set opacity for a given layer (0.0 - 1.0)
+  void setLayerOpacity(int index, double value) {
+    if (index < 0 || index >= _layers.length) return;
+    _layers[index] = _layers[index].copyWith(opacity: value.clamp(0.0, 1.0));
+    notifyListeners();
+  }
+
+  void setActiveLayerOpacity(double value) {
+    setLayerOpacity(_activeLayerIndex, value);
+  }
+
   void selectLayer(int index) {
     _activeLayerIndex = index;
     notifyListeners();
@@ -107,6 +118,7 @@ class DrawingController extends ChangeNotifier {
 
   void startStroke(ui.Offset pos) {
     final layer = _layers[_activeLayerIndex];
+    if (layer.isAi) return; // AI layers are not editable
     final paint = ui.Paint()
       ..color = _tool == Tool.pen ? const ui.Color(0xFF000000) : const ui.Color(0x00000000)
       ..strokeWidth = _tool == Tool.pen ? penWidth : eraserWidth
@@ -124,6 +136,7 @@ class DrawingController extends ChangeNotifier {
 
   void addPoint(ui.Offset pos) {
     final layer = _layers[_activeLayerIndex];
+    if (layer.isAi) return; // AI layers are not editable
     if (layer.strokes.isEmpty) return;
     layer.strokes.last.points.add(pos);
     notifyListeners();
@@ -132,6 +145,7 @@ class DrawingController extends ChangeNotifier {
   void endStroke() {
     if (_layers.isEmpty) return;
     final layer = _layers[_activeLayerIndex];
+    if (layer.isAi) return; // AI layers are not editable
     if (layer.strokes.isEmpty) return;
     final stroke = layer.strokes.last;
     if (stroke.points.isNotEmpty) {
@@ -168,6 +182,22 @@ class DrawingController extends ChangeNotifier {
   void toggleTool() {
     _tool = _tool == Tool.pen ? Tool.eraser : Tool.pen;
     notifyListeners();
+  }
+
+  // Adds an AI image layer (visibility-only) from raw bytes
+  // Requirement: AI layer should be added at the bottom (back-most)
+  Future<void> addAiLayer(Uint8List imageBytes) async {
+    try {
+      final codec = await ui.instantiateImageCodec(imageBytes);
+      final frame = await codec.getNextFrame();
+      final img = frame.image;
+      // Append to the end to make it the bottom-most layer
+      _layers.add(Layer(name: 'AI Layer', isAi: true, image: img));
+      _activeLayerIndex = _layers.length - 1; // focus the newly added AI layer
+      notifyListeners();
+    } catch (_) {
+      // ignore decode errors
+    }
   }
 
   // AI Chat helpers
@@ -210,8 +240,8 @@ class DrawingController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      // Load assets: prompt and the selected image bytes
-      final prompt = await rootBundle.loadString('lib/assets/prompts/image2lineart.txt');
+      // Load only the selected image bytes (prompt is no longer loaded from assets)
+      final String prompt = '';
       final imgData = await rootBundle.load(path);
       final imgBytes = imgData.buffer.asUint8List();
 
