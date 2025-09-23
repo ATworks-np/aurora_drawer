@@ -21,6 +21,7 @@ class DrawingController extends ChangeNotifier {
   Tool _tool = Tool.pen;
   Tool get tool => _tool;
   double penWidth = 3.0;
+  double penOpacity = 1.0; // 0.0 (transparent) - 1.0 (opaque)
   double eraserWidth = 24.0;
   final List<HistoryEntry> _undoStack = [];
   final List<HistoryEntry> _redoStack = [];
@@ -116,17 +117,44 @@ class DrawingController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void startStroke(ui.Offset pos) {
+  void startStroke(ui.Offset pos, {double? pressure, double? pressureMin, double? pressureMax, ui.PointerDeviceKind? kind}) {
     final layer = _layers[_activeLayerIndex];
     if (layer.isAi) return; // AI layers are not editable
+
+    // Normalize pressure (0..1). Use defaults if not provided or invalid.
+    double t = 1.0;
+    if (_tool == Tool.pen) {
+      final pMin = (pressureMin ?? 0.0);
+      final pMax = (pressureMax ?? 1.0);
+      final p = pressure ?? 1.0;
+      final denom = (pMax - pMin).abs();
+      if (denom > 1e-6) {
+        t = ((p - pMin) / denom).clamp(0.0, 1.0);
+      } else {
+        t = p.clamp(0.0, 1.0);
+      }
+    }
+
+    // Map pressure to width and opacity multipliers ("nice" feeling curve)
+    // Width: 0.4x at light pressure -> 2.5x at max
+    final widthMultiplier = 0.4 + (2.5 - 0.4) * t;
+    // Opacity: 0.2x at light -> 1.0x at max
+    final opacityMultiplier = 0.2 + (1.0 - 0.2) * t;
+
+    final effectiveWidth = _tool == Tool.pen ? (penWidth * widthMultiplier) : eraserWidth;
+    final effectiveOpacity = (_tool == Tool.pen ? (penOpacity * opacityMultiplier) : 0.0).clamp(0.0, 1.0);
+
     final paint = ui.Paint()
-      ..color = _tool == Tool.pen ? const ui.Color(0xFF000000) : const ui.Color(0x00000000)
-      ..strokeWidth = _tool == Tool.pen ? penWidth : eraserWidth
+      ..color = _tool == Tool.pen
+          ? ui.Color.fromARGB((effectiveOpacity * 255).round(), 0, 0, 0)
+          : const ui.Color(0x00000000)
+      ..strokeWidth = effectiveWidth
       ..style = ui.PaintingStyle.stroke
       ..strokeCap = ui.StrokeCap.round
       ..strokeJoin = ui.StrokeJoin.round
       ..blendMode = _tool == Tool.pen ? ui.BlendMode.srcOver : ui.BlendMode.clear
       ..isAntiAlias = true;
+
     layer.strokes.add(Stroke(
       points: [pos],
       paint: paint,
@@ -181,6 +209,16 @@ class DrawingController extends ChangeNotifier {
 
   void toggleTool() {
     _tool = _tool == Tool.pen ? Tool.eraser : Tool.pen;
+    notifyListeners();
+  }
+
+  void setPenWidth(double value) {
+    penWidth = value.clamp(0.5, 64.0);
+    notifyListeners();
+  }
+
+  void setPenOpacity(double value) {
+    penOpacity = value.clamp(0.0, 1.0);
     notifyListeners();
   }
 

@@ -165,10 +165,16 @@ class _DrawingHomePageState extends State<DrawingHomePage> {
             children: [
               // Drawing area
               Expanded(
-                child: GestureDetector(
-                  onPanStart: (d) => _controller.startStroke(d.localPosition),
-                  onPanUpdate: (d) => _controller.addPoint(d.localPosition),
-                  onPanEnd: (_) => _controller.endStroke(),
+                child: Listener(
+                  onPointerDown: (e) => _controller.startStroke(
+                    e.localPosition,
+                    pressure: e.pressure,
+                    pressureMin: e.pressureMin,
+                    pressureMax: e.pressureMax,
+                    kind: e.kind,
+                  ),
+                  onPointerMove: (e) => _controller.addPoint(e.localPosition),
+                  onPointerUp: (e) => _controller.endStroke(),
                   child: RepaintBoundary(
                     key: _canvasKey,
                     child: Container(
@@ -235,6 +241,64 @@ class _DrawingHomePageState extends State<DrawingHomePage> {
                                   ),
                                 ),
                                 const Divider(height: 1),
+                                // Pen settings (when pen tool is active and editing layer)
+                                if (_controller.tool == Tool.pen &&
+                                    _controller.layers.isNotEmpty &&
+                                    !_controller.layers[_controller.activeLayerIndex].isAi)
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        const Text('ペン設定', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                        const SizedBox(height: 8),
+                                        // Thickness
+                                        Row(
+                                          children: [
+                                            const Icon(Icons.brush, size: 16),
+                                            const SizedBox(width: 8),
+                                            const Text('太さ', style: TextStyle(fontSize: 12)),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Slider(
+                                                min: 0.5,
+                                                max: 64.0,
+                                                divisions: 127,
+                                                value: _controller.penWidth,
+                                                onChanged: (v) => _controller.setPenWidth(v),
+                                              ),
+                                            ),
+                                            SizedBox(
+                                              width: 44,
+                                              child: Text(_controller.penWidth.toStringAsFixed(1)),
+                                            ),
+                                          ],
+                                        ),
+                                        // Darkness (opacity)
+                                        Row(
+                                          children: [
+                                            const Icon(Icons.opacity, size: 16),
+                                            const SizedBox(width: 8),
+                                            const Text('濃さ', style: TextStyle(fontSize: 12)),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Slider(
+                                                min: 0.0,
+                                                max: 1.0,
+                                                divisions: 20,
+                                                value: _controller.penOpacity,
+                                                onChanged: (v) => _controller.setPenOpacity(v),
+                                              ),
+                                            ),
+                                            SizedBox(
+                                              width: 44,
+                                              child: Text('${(_controller.penOpacity * 100).round()}%'),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 // Opacity slider when active layer is AI layer
                                 if (_controller.layers.isNotEmpty && _controller.layers[_controller.activeLayerIndex].isAi)
                                   Padding(
